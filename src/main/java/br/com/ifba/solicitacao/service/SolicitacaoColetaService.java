@@ -33,6 +33,9 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
     private static final Logger logger = LoggerFactory.getLogger(SolicitacaoColetaService.class);
     private static final double LIMITE_MAX_ENTULHO_M3 = 1.0;
     private static final Locale LOCALE_BR = Locale.forLanguageTag("pt-BR");
+    /** Faixa de CEP do município de Irecê–BA, única área atendida pela coleta. */
+    static final int CEP_INICIAL_IRECE = 44900000;
+    static final int CEP_FINAL_IRECE = 44909999;
     static final int TAMANHO_MAXIMO_FOTO = 5 * 1024 * 1024;
     static final String JPEG = "image/jpeg";
     static final String PNG = "image/png";
@@ -98,6 +101,8 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
             solicitacao.setEnderecoColeta(enderecoPadrao);
         }
 
+        validarEnderecoColeta(solicitacao.getEnderecoColeta());
+
         solicitacao.setMorador(morador);
         solicitacao.setProtocolo(gerarProtocoloUnico());
         solicitacao.setStatus(StatusSolicitacao.PENDENTE);
@@ -106,9 +111,6 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
         // Associa cada item à solicitação
         for (ItemColeta item : solicitacao.getItens()) {
             item.setSolicitacaoColeta(solicitacao);
-            if (item.getQuantidade() == null || item.getQuantidade() <= 0) {
-                item.setQuantidade(1);
-            }
         }
 
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
@@ -169,35 +171,69 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
     }
 
     /**
-     * Valida os itens da coleta com ênfase na regra de negócio de volume de entulho de reforma.
+     * Valida o item da coleta: um único tipo de resíduo por solicitação, quantidade
+     * entre 1 e o máximo do tipo e, para entulho de reforma, volume de até 1 m³.
      */
     private void validarItens(SolicitacaoColeta solicitacao) {
-        double totalVolumeEntulho = 0.0;
-        boolean temEntulho = false;
-
-        for (ItemColeta item : solicitacao.getItens()) {
-            if (item.getTipoResiduo() == null) {
-                throw new BusinessException("Todos os itens devem possuir um tipo de resíduo especificado.");
-            }
-            if (item.getDescricao() == null || item.getDescricao().trim().isBlank()) {
-                throw new BusinessException("A descrição do item de resíduo é obrigatória.");
-            }
-
-            if (item.getTipoResiduo() == TipoResiduo.ENTULHO_REFORMA) {
-                temEntulho = true;
-                if (item.getVolumeEstimadoM3() == null || item.getVolumeEstimadoM3() <= 0.0) {
-                    throw new BusinessException("Para o resíduo 'Entulho de reforma', é obrigatório informar o volume estimado em m³ (maior que zero).");
-                }
-                totalVolumeEntulho += item.getVolumeEstimadoM3();
-            }
+        if (solicitacao.getItens().size() > 1) {
+            throw new BusinessException("A solicitação deve conter apenas um tipo de resíduo.");
         }
 
-        if (temEntulho && totalVolumeEntulho > LIMITE_MAX_ENTULHO_M3) {
-            throw new BusinessException(String.format(LOCALE_BR,
-                    "O volume total de entulho de reforma (%.2f m³) excede o limite máximo permitido de %.1f m³ por solicitação.",
-                    totalVolumeEntulho, LIMITE_MAX_ENTULHO_M3
-            ));
+        ItemColeta item = solicitacao.getItens().get(0);
+        TipoResiduo tipo = item.getTipoResiduo();
+
+        if (tipo == null) {
+            throw new BusinessException("Informe o tipo de resíduo.");
         }
+        if (item.getDescricao() == null || item.getDescricao().trim().isBlank()) {
+            throw new BusinessException("A descrição do item de resíduo é obrigatória.");
+        }
+
+        Integer quantidade = item.getQuantidade();
+        if (quantidade == null || quantidade < 1) {
+            throw new BusinessException("A quantidade mínima deve ser 1.");
+        }
+        if (quantidade > tipo.getQuantidadeMaxima()) {
+            throw new BusinessException(String.format(
+                    "A quantidade máxima para %s é de %d unidades por solicitação.",
+                    nomeDoTipo(tipo), tipo.getQuantidadeMaxima()));
+        }
+
+        if (tipo == TipoResiduo.ENTULHO_REFORMA) {
+            Double volume = item.getVolumeEstimadoM3();
+            if (volume == null || volume <= 0.0) {
+                throw new BusinessException("Para o resíduo 'Entulho de reforma', é obrigatório informar o volume estimado em m³ (maior que zero).");
+            }
+            if (volume > LIMITE_MAX_ENTULHO_M3) {
+                throw new BusinessException(String.format(LOCALE_BR,
+                        "O volume de entulho de reforma (%.2f m³) excede o limite máximo permitido de %.1f m³ por solicitação.",
+                        volume, LIMITE_MAX_ENTULHO_M3));
+            }
+        }
+    }
+
+    private static String nomeDoTipo(TipoResiduo tipo) {
+        return tipo == TipoResiduo.ENTULHO_REFORMA ? "Entulho de reforma" : tipo.getDescricao();
+    }
+
+    /**
+     * A coleta só atende Irecê: o CEP precisa ter 8 dígitos e estar na faixa do município.
+     * O CEP é gravado só com dígitos.
+     */
+    private void validarEnderecoColeta(Endereco endereco) {
+        String cep = endereco.getCep() == null ? "" : endereco.getCep().replaceAll("\\D", "");
+        if (cep.length() != 8) {
+            throw new BusinessException("Informe um CEP válido, com 8 dígitos.");
+        }
+        int numeroCep = Integer.parseInt(cep);
+        if (numeroCep < CEP_INICIAL_IRECE || numeroCep > CEP_FINAL_IRECE) {
+            throw new BusinessException("No momento, a coleta atende apenas endereços de Irecê (CEP 44900-000 a 44909-999).");
+        }
+        if (endereco.getLogradouro() == null || endereco.getLogradouro().isBlank()
+                || endereco.getBairro() == null || endereco.getBairro().isBlank()) {
+            throw new BusinessException("Informe a rua e o bairro da coleta.");
+        }
+        endereco.setCep(cep);
     }
 
     /**

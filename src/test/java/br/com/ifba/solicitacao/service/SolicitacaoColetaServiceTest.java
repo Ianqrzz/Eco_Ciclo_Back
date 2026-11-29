@@ -51,7 +51,7 @@ class SolicitacaoColetaServiceTest {
     @BeforeEach
     void setUp() {
         endereco = new Endereco();
-        endereco.setCep("40000000");
+        endereco.setCep("44900000");
         endereco.setLogradouro("Rua das Acácias");
         endereco.setNumero("123");
         endereco.setBairro("Centro");
@@ -65,21 +65,9 @@ class SolicitacaoColetaServiceTest {
     }
 
     @Test
-    @DisplayName("Deve criar solicitação de coleta com sucesso para itens válidos")
+    @DisplayName("Deve criar solicitação de coleta com sucesso para item válido")
     void testCriarSolicitacaoComSucesso() {
-        SolicitacaoColeta solicitacao = new SolicitacaoColeta();
-        List<ItemColeta> itens = new ArrayList<>();
-        itens.add(ItemColeta.builder()
-                .tipoResiduo(TipoResiduo.MOVEIS)
-                .descricao("Sofá de 3 lugares")
-                .quantidade(1)
-                .build());
-        itens.add(ItemColeta.builder()
-                .tipoResiduo(TipoResiduo.ELETRONICOS)
-                .descricao("Computador antigo")
-                .quantidade(2)
-                .build());
-        solicitacao.setItens(itens);
+        SolicitacaoColeta solicitacao = solicitacaoCom(TipoResiduo.MOVEIS, 1);
 
         when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
         when(solicitacaoColetaRepository.save(any(SolicitacaoColeta.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -92,8 +80,171 @@ class SolicitacaoColetaServiceTest {
         assertEquals(StatusSolicitacao.PENDENTE, resultado.getStatus());
         assertEquals(morador, resultado.getMorador());
         assertEquals("Centro", resultado.getEnderecoColeta().getBairro());
-        assertEquals(2, resultado.getItens().size());
+        assertEquals(1, resultado.getItens().size());
         verify(solicitacaoColetaRepository, times(1)).save(any(SolicitacaoColeta.class));
+    }
+
+    // ---------- Tipo de material: um único tipo por solicitação ----------
+
+    private SolicitacaoColeta solicitacaoCom(TipoResiduo tipo, Integer quantidade) {
+        SolicitacaoColeta solicitacao = new SolicitacaoColeta();
+        List<ItemColeta> itens = new ArrayList<>();
+        itens.add(ItemColeta.builder()
+                .tipoResiduo(tipo)
+                .descricao("Material para coleta")
+                .quantidade(quantidade)
+                .volumeEstimadoM3(tipo == TipoResiduo.ENTULHO_REFORMA ? 0.5 : null)
+                .build());
+        solicitacao.setItens(itens);
+        return solicitacao;
+    }
+
+    @Test
+    @DisplayName("Não deve aceitar mais de um tipo de resíduo na mesma solicitação")
+    void testNaoAceitaMaisDeUmItem() {
+        SolicitacaoColeta solicitacao = solicitacaoCom(TipoResiduo.MOVEIS, 1);
+        solicitacao.getItens().add(ItemColeta.builder()
+                .tipoResiduo(TipoResiduo.ELETRONICOS)
+                .descricao("Computador antigo")
+                .quantidade(2)
+                .build());
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> solicitacaoColetaService.criarSolicitacao(solicitacao, 1L));
+
+        assertEquals("A solicitação deve conter apenas um tipo de resíduo.", ex.getMessage());
+        verify(solicitacaoColetaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Não deve aceitar item sem tipo de resíduo")
+    void testNaoAceitaItemSemTipo() {
+        SolicitacaoColeta solicitacao = solicitacaoCom(null, 1);
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> solicitacaoColetaService.criarSolicitacao(solicitacao, 1L));
+
+        assertEquals("Informe o tipo de resíduo.", ex.getMessage());
+    }
+
+    // ---------- Quantidade: entre 1 e o máximo do tipo ----------
+
+    @ParameterizedTest
+    @EnumSource(TipoResiduo.class)
+    @DisplayName("Deve aceitar exatamente a quantidade máxima de cada tipo")
+    void testAceitaQuantidadeMaxima(TipoResiduo tipo) {
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+        when(solicitacaoColetaRepository.save(any(SolicitacaoColeta.class))).thenAnswer(i -> i.getArgument(0));
+
+        SolicitacaoColeta criada = solicitacaoColetaService.criarSolicitacao(
+                solicitacaoCom(tipo, tipo.getQuantidadeMaxima()), 1L);
+
+        assertEquals(tipo.getQuantidadeMaxima(), criada.getItens().get(0).getQuantidade());
+    }
+
+    @ParameterizedTest
+    @EnumSource(TipoResiduo.class)
+    @DisplayName("Não deve aceitar quantidade acima do máximo de cada tipo")
+    void testNaoAceitaQuantidadeAcimaDoMaximo(TipoResiduo tipo) {
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> solicitacaoColetaService.criarSolicitacao(solicitacaoCom(tipo, tipo.getQuantidadeMaxima() + 1), 1L));
+
+        assertTrue(ex.getMessage().contains("A quantidade máxima para"));
+        assertTrue(ex.getMessage().contains(tipo.getQuantidadeMaxima() + " unidades"));
+        verify(solicitacaoColetaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Mensagem de quantidade máxima usa o nome do tipo")
+    void testMensagemQuantidadeMaxima() {
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> solicitacaoColetaService.criarSolicitacao(solicitacaoCom(TipoResiduo.PNEUS, 5), 1L));
+
+        assertEquals("A quantidade máxima para Pneus é de 4 unidades por solicitação.", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("Não deve aceitar quantidade zero, negativa ou ausente")
+    void testNaoAceitaQuantidadeInvalida() {
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        for (Integer quantidade : new Integer[]{0, -3, null}) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> solicitacaoColetaService.criarSolicitacao(solicitacaoCom(TipoResiduo.MOVEIS, quantidade), 1L));
+            assertEquals("A quantidade mínima deve ser 1.", ex.getMessage());
+        }
+        verify(solicitacaoColetaRepository, never()).save(any());
+    }
+
+    // ---------- Localização: só Irecê ----------
+
+    private Endereco enderecoComCep(String cep) {
+        Endereco e = new Endereco();
+        e.setCep(cep);
+        e.setLogradouro("Rua Lafayette Coutinho");
+        e.setNumero("10");
+        e.setBairro("Centro");
+        return e;
+    }
+
+    @Test
+    @DisplayName("Deve aceitar CEP de Irecê com hífen e gravar só os dígitos")
+    void testAceitaCepDeIreceComHifen() {
+        SolicitacaoColeta solicitacao = solicitacaoCom(TipoResiduo.MOVEIS, 1);
+        solicitacao.setEnderecoColeta(enderecoComCep("44909-999"));
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+        when(solicitacaoColetaRepository.save(any(SolicitacaoColeta.class))).thenAnswer(i -> i.getArgument(0));
+
+        SolicitacaoColeta criada = solicitacaoColetaService.criarSolicitacao(solicitacao, 1L);
+
+        assertEquals("44909999", criada.getEnderecoColeta().getCep());
+    }
+
+    @Test
+    @DisplayName("Não deve aceitar CEP fora de Irecê")
+    void testNaoAceitaCepForaDeIrece() {
+        for (String cep : new String[]{"40000-000", "44899999", "44910000"}) {
+            SolicitacaoColeta solicitacao = solicitacaoCom(TipoResiduo.MOVEIS, 1);
+            solicitacao.setEnderecoColeta(enderecoComCep(cep));
+            when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> solicitacaoColetaService.criarSolicitacao(solicitacao, 1L));
+            assertTrue(ex.getMessage().contains("apenas endereços de Irecê"), cep);
+        }
+        verify(solicitacaoColetaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Não deve aceitar CEP com formato inválido")
+    void testNaoAceitaCepInvalido() {
+        for (String cep : new String[]{"4490", "449000001", "", null}) {
+            SolicitacaoColeta solicitacao = solicitacaoCom(TipoResiduo.MOVEIS, 1);
+            solicitacao.setEnderecoColeta(enderecoComCep(cep));
+            when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> solicitacaoColetaService.criarSolicitacao(solicitacao, 1L));
+            assertEquals("Informe um CEP válido, com 8 dígitos.", ex.getMessage());
+        }
+    }
+
+    @Test
+    @DisplayName("Endereço cadastrado do morador também precisa ser de Irecê")
+    void testEnderecoPadraoForaDeIrece() {
+        morador.getEndereco().setCep("40000000");
+        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> solicitacaoColetaService.criarSolicitacao(solicitacaoCom(TipoResiduo.MOVEIS, 1), 1L));
+
+        assertTrue(ex.getMessage().contains("apenas endereços de Irecê"));
     }
 
     @Test
@@ -139,34 +290,6 @@ class SolicitacaoColetaServiceTest {
 
         assertTrue(exception.getMessage().contains("excede o limite máximo permitido de 1,0 m³"));
         verify(solicitacaoColetaRepository, never()).save(any());
-    }
-
-    @Test
-    @DisplayName("Deve lançar BusinessException quando a soma de múltiplos itens de entulho exceder 1 m³")
-    void testCriarSolicitacaoComMultiplosItensEntulhoExcedendoLimiteTotal() {
-        SolicitacaoColeta solicitacao = new SolicitacaoColeta();
-        List<ItemColeta> itens = new ArrayList<>();
-        itens.add(ItemColeta.builder()
-                .tipoResiduo(TipoResiduo.ENTULHO_REFORMA)
-                .descricao("Sacos de argamassa")
-                .quantidade(1)
-                .volumeEstimadoM3(0.6)
-                .build());
-        itens.add(ItemColeta.builder()
-                .tipoResiduo(TipoResiduo.ENTULHO_REFORMA)
-                .descricao("Tijolos quebrados")
-                .quantidade(1)
-                .volumeEstimadoM3(0.5)
-                .build());
-        solicitacao.setItens(itens);
-
-        when(moradorRepository.findById(1L)).thenReturn(Optional.of(morador));
-
-        BusinessException exception = assertThrows(BusinessException.class, () ->
-                solicitacaoColetaService.criarSolicitacao(solicitacao, 1L)
-        );
-
-        assertTrue(exception.getMessage().contains("excede o limite máximo permitido de 1,0 m³"));
     }
 
     @Test

@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -129,6 +130,27 @@ class SolicitacaoColetaControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonPayload))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("POST com mais de um tipo de resíduo deve retornar 400 Bad Request")
+    void testCriarSolicitacaoComMaisDeUmItem() throws Exception {
+        String jsonPayload = """
+                {
+                    "moradorId": 1,
+                    "itens": [
+                        { "tipoResiduo": "MOVEIS", "descricao": "Sofá", "quantidade": 1 },
+                        { "tipoResiduo": "PNEUS", "descricao": "Pneus usados", "quantidade": 2 }
+                    ]
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/solicitacoes-coleta")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldsMessage").value("A solicitação deve conter apenas um tipo de resíduo."));
+        verifyNoInteractions(solicitacaoColetaService);
     }
 
     @Test
