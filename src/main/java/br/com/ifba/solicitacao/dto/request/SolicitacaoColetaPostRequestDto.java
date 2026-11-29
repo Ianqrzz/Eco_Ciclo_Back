@@ -30,6 +30,7 @@ public class SolicitacaoColetaPostRequestDto {
     @JsonProperty("itens")
     @NotNull(message = "A lista de itens não pode ser nula.")
     @NotEmpty(message = "A solicitação deve conter ao menos um item para coleta.")
+    @Size(max = 1, message = "A solicitação deve conter apenas um tipo de resíduo.")
     @Valid
     private List<ItemColetaPostRequestDto> itens;
 
