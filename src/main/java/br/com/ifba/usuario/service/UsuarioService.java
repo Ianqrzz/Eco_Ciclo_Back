@@ -2,18 +2,26 @@ package br.com.ifba.usuario.service;
 
 
 import br.com.ifba.infraestructure.exception.BusinessException;
+import br.com.ifba.usuario.entity.TokenRecuperacaoSenha;
 import br.com.ifba.usuario.entity.Usuario;
+import br.com.ifba.usuario.repository.TokenRecuperacaoSenhaIRepository;
 import br.com.ifba.usuario.repository.UsuarioIRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.List;
 
 @Service
 public class UsuarioService implements UsuarioIService{
@@ -26,11 +34,26 @@ public class UsuarioService implements UsuarioIService{
     private static final int JANELA_TENTATIVAS_MINUTOS = 10;
     private static final int TEMPO_BLOQUEIO_MINUTOS = 15;
 
+    // Recuperação de senha
+    static final int CODIGO_VALIDADE_MINUTOS = 15;
+    static final int MAX_TENTATIVAS_CODIGO = 5;
+    static final String MENSAGEM_CODIGO_INVALIDO = "Código inválido ou expirado. Solicite um novo código.";
+    private static final SecureRandom GERADOR_CODIGO = new SecureRandom();
+
     @Autowired
     private UsuarioIRepository usuarioIRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private TokenRecuperacaoSenhaIRepository tokenRecuperacaoRepository;
+
+    @Autowired
+    private JavaMailSender mailSender;
+
+    @Value("${spring.mail.username:no-reply@ecociclo.com.br}")
+    private String remetenteEmail;
 
     @Override
     public Usuario save(Usuario usuario) {
@@ -146,5 +169,124 @@ public class UsuarioService implements UsuarioIService{
         usuario.setSenhaHash(passwordEncoder.encode(novaSenha));
         usuarioIRepository.save(usuario);
         logger.info("Senha atualizada com sucesso para o usuário: {}", id);
+    }
+
+    /* ======================================================================
+     * Recuperação de senha por código de 6 dígitos enviado por e-mail
+     * ====================================================================== */
+
+    @Override
+    @Transactional
+    public void solicitarRecuperacaoSenha(String email) {
+        String emailNormalizado = email == null ? "" : email.trim();
+        Usuario usuario = usuarioIRepository.findByEmail(emailNormalizado).orElse(null);
+
+        // Não revela se o e-mail existe: a resposta do endpoint é a mesma nos dois casos.
+        if (usuario == null) {
+            logger.info("Recuperação de senha pedida para e-mail não cadastrado.");
+            return;
+        }
+
+        LocalDateTime agora = LocalDateTime.now();
+
+        // Só o código mais recente vale: os anteriores são invalidados.
+        List<TokenRecuperacaoSenha> ativos = tokenRecuperacaoRepository.findByUsuarioAndUsadoEmIsNull(usuario);
+        ativos.forEach(t -> t.setUsadoEm(agora));
+        tokenRecuperacaoRepository.saveAll(ativos);
+
+        String codigo = String.format("%06d", GERADOR_CODIGO.nextInt(1_000_000));
+
+        TokenRecuperacaoSenha token = new TokenRecuperacaoSenha();
+        token.setUsuario(usuario);
+        token.setCodigoHash(passwordEncoder.encode(codigo));
+        token.setCriadoEm(agora);
+        token.setExpiraEm(agora.plusMinutes(CODIGO_VALIDADE_MINUTOS));
+        token.setTentativas(0);
+        tokenRecuperacaoRepository.save(token);
+
+        enviarEmailCodigo(usuario, codigo);
+        logger.info("Código de recuperação gerado para o usuário {}", usuario.getId());
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BusinessException.class)
+    public void validarCodigoRecuperacao(String email, String codigo) {
+        buscarTokenValido(email, codigo);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BusinessException.class)
+    public void redefinirSenha(String email, String codigo, String novaSenha) {
+        TokenRecuperacaoSenha token = buscarTokenValido(email, codigo);
+        Usuario usuario = token.getUsuario();
+
+        usuario.setSenhaHash(passwordEncoder.encode(novaSenha));
+        // Quem provou ser dono do e-mail também sai do bloqueio por tentativas de login.
+        usuario.setTentativasFalhas(0);
+        usuario.setPrimeiraTentativaFalha(null);
+        usuario.setBloqueadoAte(null);
+        usuarioIRepository.save(usuario);
+
+        token.setUsadoEm(LocalDateTime.now());
+        tokenRecuperacaoRepository.save(token);
+
+        logger.info("Senha redefinida por código de recuperação para o usuário {}", usuario.getId());
+    }
+
+    /**
+     * Retorna o código ativo mais recente se ele bater com o informado.
+     * Todos os casos de falha usam a mesma mensagem, para não revelar detalhes.
+     * Um código errado conta tentativa; ao atingir o limite, o código é encerrado.
+     */
+    private TokenRecuperacaoSenha buscarTokenValido(String email, String codigo) {
+        String emailNormalizado = email == null ? "" : email.trim();
+        Usuario usuario = usuarioIRepository.findByEmail(emailNormalizado)
+                .orElseThrow(() -> new BusinessException(MENSAGEM_CODIGO_INVALIDO));
+
+        TokenRecuperacaoSenha token = tokenRecuperacaoRepository.findByUsuarioAndUsadoEmIsNull(usuario).stream()
+                .max(Comparator.comparing(TokenRecuperacaoSenha::getCriadoEm))
+                .orElseThrow(() -> new BusinessException(MENSAGEM_CODIGO_INVALIDO));
+
+        LocalDateTime agora = LocalDateTime.now();
+
+        if (agora.isAfter(token.getExpiraEm()) || token.getTentativas() >= MAX_TENTATIVAS_CODIGO) {
+            token.setUsadoEm(agora);
+            tokenRecuperacaoRepository.save(token);
+            throw new BusinessException(MENSAGEM_CODIGO_INVALIDO);
+        }
+
+        if (codigo == null || !passwordEncoder.matches(codigo, token.getCodigoHash())) {
+            token.setTentativas(token.getTentativas() + 1);
+            if (token.getTentativas() >= MAX_TENTATIVAS_CODIGO) {
+                token.setUsadoEm(agora);
+                logger.warn("Código de recuperação do usuário {} encerrado por excesso de tentativas.", usuario.getId());
+            }
+            tokenRecuperacaoRepository.save(token);
+            throw new BusinessException(MENSAGEM_CODIGO_INVALIDO);
+        }
+
+        return token;
+    }
+
+    private void enviarEmailCodigo(Usuario usuario, String codigo) {
+        try {
+            SimpleMailMessage mensagem = new SimpleMailMessage();
+            mensagem.setFrom(remetenteEmail);
+            mensagem.setTo(usuario.getEmail());
+            mensagem.setSubject("EcoCiclo - Código para redefinir sua senha");
+            mensagem.setText("""
+                    Olá, %s!
+
+                    Seu código para redefinir a senha do EcoCiclo é: %s
+
+                    Ele vale por %d minutos. Se você não pediu a troca de senha, ignore este e-mail.
+
+                    EcoCiclo • Gestão Inteligente de Coleta Verde
+                    """.formatted(usuario.getNome(), codigo, CODIGO_VALIDADE_MINUTOS));
+            mailSender.send(mensagem);
+        } catch (Exception ex) {
+            // A falha é só registrada: a resposta ao cliente não pode mudar conforme o e-mail existe ou não.
+            logger.error("Falha ao enviar e-mail de recuperação de senha para o usuário {}: {}", usuario.getId(), ex.getMessage());
+        }
     }
 }

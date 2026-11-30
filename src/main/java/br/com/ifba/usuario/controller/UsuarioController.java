@@ -1,12 +1,15 @@
 package br.com.ifba.usuario.controller;
 
 import br.com.ifba.infraestructure.mapper.ObjectMapperUtil;
+import br.com.ifba.usuario.dto.RecuperarSenhaRequestDto;
+import br.com.ifba.usuario.dto.RedefinirSenhaRequestDto;
 import br.com.ifba.usuario.dto.UsuarioAtualizarSenhaDto;
 import br.com.ifba.usuario.dto.UsuarioGetResponseDto;
 import br.com.ifba.usuario.dto.UsuarioLoginRequestDto;
 import br.com.ifba.usuario.dto.UsuarioLoginResponseDto;
 import br.com.ifba.usuario.dto.UsuarioPostRequestDto;
 import br.com.ifba.usuario.dto.UsuarioPutRequestDto;
+import br.com.ifba.usuario.dto.ValidarCodigoRecuperacaoDto;
 import br.com.ifba.usuario.entity.Usuario;
 import br.com.ifba.usuario.service.UsuarioIService;
 import jakarta.validation.Valid;
@@ -92,6 +95,30 @@ public class UsuarioController implements UsuarioIController {
             @RequestBody @Valid UsuarioAtualizarSenhaDto senhaDto) {
 
         usuarioIService.atualizarSenha(id, senhaDto.getNovaSenha());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Passo 1: envia o código por e-mail. Responde 204 sempre, exista o e-mail ou não. */
+    @Override
+    @PostMapping(path = "/recuperar-senha", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> solicitarRecuperacaoSenha(@RequestBody @Valid RecuperarSenhaRequestDto dto) {
+        usuarioIService.solicitarRecuperacaoSenha(dto.getEmail());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Passo 2 (opcional): confere o código antes de mostrar a tela de nova senha. */
+    @Override
+    @PostMapping(path = "/recuperar-senha/validar", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> validarCodigoRecuperacao(@RequestBody @Valid ValidarCodigoRecuperacaoDto dto) {
+        usuarioIService.validarCodigoRecuperacao(dto.getEmail(), dto.getCodigo());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Passo 3: troca a senha e consome o código. */
+    @Override
+    @PostMapping(path = "/redefinir-senha", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> redefinirSenha(@RequestBody @Valid RedefinirSenhaRequestDto dto) {
+        usuarioIService.redefinirSenha(dto.getEmail(), dto.getCodigo(), dto.getNovaSenha());
         return ResponseEntity.noContent().build();
     }
 }
