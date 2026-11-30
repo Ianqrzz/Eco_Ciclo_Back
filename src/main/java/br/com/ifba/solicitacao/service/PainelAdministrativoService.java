@@ -1,6 +1,7 @@
 package br.com.ifba.solicitacao.service;
 
 import br.com.ifba.infraestructure.exception.BusinessException;
+import br.com.ifba.notificacao.service.NotificacaoIService;
 import br.com.ifba.solicitacao.dto.request.SolicitacaoColetaFiltroDto;
 import br.com.ifba.solicitacao.dto.response.PainelBacklogEstatisticasDto;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
@@ -26,6 +27,7 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
     private static final Logger logger = LoggerFactory.getLogger(PainelAdministrativoService.class);
 
     private final SolicitacaoColetaIRepository solicitacaoColetaRepository;
+    private final NotificacaoIService notificacaoService;
 
     @Override
     @Transactional(readOnly = true)
@@ -135,6 +137,11 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
 
         solicitacao.setStatus(novoStatus);
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
+
+        if (novoStatus == StatusSolicitacao.AGENDADA) {
+            notificacaoService.notificarAgendamentoColeta(salva, salva.getDataAgendada());
+        }
+
         logger.info("Status da solicitação protocolo {} atualizado com sucesso para {}", salva.getProtocolo(), novoStatus);
         return salva;
     }
@@ -170,6 +177,8 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         }
 
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
+        notificacaoService.notificarAgendamentoColeta(salva, salva.getDataAgendada());
+
         logger.info("Coleta protocolo {} agendada com sucesso para {}", salva.getProtocolo(), dataAgendada);
         return salva;
     }
@@ -206,7 +215,6 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         long canceladas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.CANCELADA);
         long rejeitadas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.REJEITADA);
 
-        // Agrupamento por tipo de resíduo
         Map<TipoResiduo, Long> porTipoResiduo = new EnumMap<>(TipoResiduo.class);
         for (TipoResiduo tipo : TipoResiduo.values()) {
             porTipoResiduo.put(tipo, 0L);
@@ -218,7 +226,6 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
             porTipoResiduo.put(tipo, count);
         }
 
-        // Agrupamento por bairro
         Map<String, Long> porBairro = new LinkedHashMap<>();
         List<Object[]> resultadosBairro = solicitacaoColetaRepository.countSolicitacoesByBairro();
         for (Object[] linha : resultadosBairro) {
