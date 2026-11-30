@@ -68,6 +68,10 @@ public class SolicitacaoColetaResumoDto {
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime dataAgendada;
 
+    @JsonProperty("dataConclusao")
+    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
+    private LocalDateTime dataConclusao;
+
     @JsonProperty("responsavelEquipe")
     private String responsavelEquipe;
 
@@ -127,6 +131,7 @@ public class SolicitacaoColetaResumoDto {
                 .statusDescricao(solicitacao.getStatus() != null ? solicitacao.getStatus().getDescricao() : null)
                 .dataSolicitacao(solicitacao.getDataSolicitacao())
                 .dataAgendada(solicitacao.getDataAgendada())
+                .dataConclusao(solicitacao.getDataConclusao())
                 .responsavelEquipe(solicitacao.getResponsavelEquipe())
                 .build();
     }

@@ -1,7 +1,9 @@
 package br.com.ifba.solicitacao.service;
 
 import br.com.ifba.infraestructure.exception.BusinessException;
+import br.com.ifba.notificacao.service.NotificacaoIService;
 import br.com.ifba.solicitacao.dto.request.SolicitacaoColetaFiltroDto;
+import br.com.ifba.solicitacao.dto.request.TipoDataFiltro;
 import br.com.ifba.solicitacao.dto.response.PainelBacklogEstatisticasDto;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
 import br.com.ifba.solicitacao.entity.StatusSolicitacao;
@@ -20,6 +22,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +38,9 @@ class PainelAdministrativoServiceTest {
 
     @Mock
     private SolicitacaoColetaIRepository solicitacaoColetaRepository;
+
+    @Mock
+    private NotificacaoIService notificacaoService;
 
     @InjectMocks
     private PainelAdministrativoService painelAdministrativoService;
@@ -274,17 +280,19 @@ class PainelAdministrativoServiceTest {
     }
 
     @Test
-    @DisplayName("Deve calcular estatísticas do backlog centralizado com métricas completas")
+    @DisplayName("Deve calcular estatísticas do backlog centralizado com métricas completas em consultas agrupadas")
     void testObterEstatisticasBacklog() {
-        when(solicitacaoColetaRepository.count()).thenReturn(20L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.PENDENTE)).thenReturn(5L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.EM_ANALISE)).thenReturn(3L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.ACEITA)).thenReturn(2L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.AGENDADA)).thenReturn(4L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.EM_ANDAMENTO)).thenReturn(2L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.CONCLUIDA)).thenReturn(5L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.CANCELADA)).thenReturn(1L);
-        when(solicitacaoColetaRepository.countByStatus(StatusSolicitacao.REJEITADA)).thenReturn(1L);
+        List<Object[]> porStatus = List.of(
+                new Object[]{StatusSolicitacao.PENDENTE, 5L},
+                new Object[]{StatusSolicitacao.EM_ANALISE, 3L},
+                new Object[]{StatusSolicitacao.ACEITA, 2L},
+                new Object[]{StatusSolicitacao.AGENDADA, 4L},
+                new Object[]{StatusSolicitacao.EM_ANDAMENTO, 2L},
+                new Object[]{StatusSolicitacao.CONCLUIDA, 5L},
+                new Object[]{StatusSolicitacao.CANCELADA, 1L},
+                new Object[]{StatusSolicitacao.REJEITADA, 1L}
+        );
+        when(solicitacaoColetaRepository.countSolicitacoesByStatus()).thenReturn(porStatus);
 
         List<Object[]> porResiduo = new ArrayList<>();
         porResiduo.add(new Object[]{TipoResiduo.MOVEIS, 8L});
@@ -299,7 +307,7 @@ class PainelAdministrativoServiceTest {
         PainelBacklogEstatisticasDto stats = painelAdministrativoService.obterEstatisticasBacklog();
 
         assertNotNull(stats);
-        assertEquals(20L, stats.getTotalSolicitacoes());
+        assertEquals(23L, stats.getTotalSolicitacoes());
         assertEquals(5L, stats.getTotalPendentes());
         assertEquals(2L, stats.getTotalAceitas());
         assertEquals(4L, stats.getTotalAgendadas());
@@ -309,5 +317,47 @@ class PainelAdministrativoServiceTest {
         assertEquals(4L, stats.getPorTipoResiduo().get(TipoResiduo.ENTULHO_REFORMA));
         assertEquals(7L, stats.getPorBairro().get("Pituba"));
         assertEquals(5L, stats.getPorBairro().get("Barra"));
+        verify(solicitacaoColetaRepository, times(1)).countSolicitacoesByStatus();
+        verify(solicitacaoColetaRepository, never()).countByStatus(any());
+    }
+
+    @Test
+    @DisplayName("Deve calcular estatísticas filtradas por intervalo de datas e tipo de data")
+    void testObterEstatisticasBacklogComPeriodo() {
+        LocalDate inicio = LocalDate.of(2026, 11, 1);
+        LocalDate fim = LocalDate.of(2026, 11, 30);
+
+        when(solicitacaoColetaRepository.countSolicitacoesByStatusNoPeriodo(inicio, fim, TipoDataFiltro.DATA_AGENDADA))
+                .thenReturn(List.<Object[]>of(new Object[]{StatusSolicitacao.AGENDADA, 4L}));
+        when(solicitacaoColetaRepository.countSolicitacoesByTipoResiduoNoPeriodo(inicio, fim, TipoDataFiltro.DATA_AGENDADA))
+                .thenReturn(List.<Object[]>of(new Object[]{TipoResiduo.PNEUS, 4L}));
+        when(solicitacaoColetaRepository.countSolicitacoesByBairroNoPeriodo(inicio, fim, TipoDataFiltro.DATA_AGENDADA))
+                .thenReturn(List.<Object[]>of(new Object[]{"Centro", 4L}));
+
+        PainelBacklogEstatisticasDto stats = painelAdministrativoService.obterEstatisticasBacklog(
+                inicio, fim, TipoDataFiltro.DATA_AGENDADA);
+
+        assertEquals(4L, stats.getTotalSolicitacoes());
+        assertEquals(4L, stats.getTotalAgendadas());
+        assertEquals(4L, stats.getPorTipoResiduo().get(TipoResiduo.PNEUS));
+        assertEquals(4L, stats.getPorBairro().get("Centro"));
+    }
+
+    @Test
+    @DisplayName("Deve lançar BusinessException quando data inicial for posterior à data final")
+    void testIntervaloDatasInvalido() {
+        SolicitacaoColetaFiltroDto filtro = SolicitacaoColetaFiltroDto.builder()
+                .dataInicio(LocalDate.of(2026, 11, 30))
+                .dataFim(LocalDate.of(2026, 11, 1))
+                .build();
+
+        assertThrows(BusinessException.class, () ->
+                painelAdministrativoService.listarBacklog(filtro, PageRequest.of(0, 10)));
+
+        assertThrows(BusinessException.class, () ->
+                painelAdministrativoService.obterEstatisticasBacklog(
+                        LocalDate.of(2026, 11, 30),
+                        LocalDate.of(2026, 11, 1),
+                        TipoDataFiltro.DATA_SOLICITACAO));
     }
 }

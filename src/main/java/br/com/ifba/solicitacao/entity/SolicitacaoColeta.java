@@ -7,13 +7,25 @@ import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "solicitacoes_coleta")
+@Table(
+        name = "solicitacoes_coleta",
+        indexes = {
+                @Index(name = "idx_solicitacao_status", columnList = "status"),
+                @Index(name = "idx_solicitacao_data_solicitacao", columnList = "data_solicitacao"),
+                @Index(name = "idx_solicitacao_data_agendada", columnList = "data_agendada"),
+                @Index(name = "idx_solicitacao_data_conclusao", columnList = "data_conclusao"),
+                @Index(name = "idx_solicitacao_status_data", columnList = "status, data_solicitacao"),
+                @Index(name = "idx_solicitacao_morador", columnList = "morador_id"),
+                @Index(name = "idx_solicitacao_endereco", columnList = "endereco_coleta_id")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -33,6 +45,7 @@ public class SolicitacaoColeta extends PersistenceEntity {
     private Endereco enderecoColeta;
 
     @OneToMany(mappedBy = "solicitacaoColeta", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @BatchSize(size = 50)
     @JsonManagedReference
     @Builder.Default
     private List<ItemColeta> itens = new ArrayList<>();

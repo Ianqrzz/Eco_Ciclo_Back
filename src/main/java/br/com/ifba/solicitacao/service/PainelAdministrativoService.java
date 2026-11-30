@@ -3,6 +3,7 @@ package br.com.ifba.solicitacao.service;
 import br.com.ifba.infraestructure.exception.BusinessException;
 import br.com.ifba.notificacao.service.NotificacaoIService;
 import br.com.ifba.solicitacao.dto.request.SolicitacaoColetaFiltroDto;
+import br.com.ifba.solicitacao.dto.request.TipoDataFiltro;
 import br.com.ifba.solicitacao.dto.response.PainelBacklogEstatisticasDto;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
 import br.com.ifba.solicitacao.entity.StatusSolicitacao;
@@ -17,6 +18,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -32,6 +34,9 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
     @Override
     @Transactional(readOnly = true)
     public Page<SolicitacaoColeta> listarBacklog(SolicitacaoColetaFiltroDto filtro, Pageable pageable) {
+        if (filtro != null) {
+            validarIntervaloDatas(filtro.getDataInicio(), filtro.getDataFim());
+        }
         logger.info("Listando solicitações no backlog administrativo da prefeitura com filtros: {}", filtro);
         return solicitacaoColetaRepository.findAll(SolicitacaoColetaSpecification.comFiltro(filtro), pageable);
     }
@@ -203,23 +208,37 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
     @Override
     @Transactional(readOnly = true)
     public PainelBacklogEstatisticasDto obterEstatisticasBacklog() {
-        logger.info("Calculando estatísticas centrais do backlog da coleta verde");
+        return obterEstatisticasBacklog(null, null, null);
+    }
 
-        long total = solicitacaoColetaRepository.count();
-        long pendentes = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.PENDENTE);
-        long emAnalise = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.EM_ANALISE);
-        long aceitas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.ACEITA);
-        long agendadas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.AGENDADA);
-        long emAndamento = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.EM_ANDAMENTO);
-        long concluidas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.CONCLUIDA);
-        long canceladas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.CANCELADA);
-        long rejeitadas = solicitacaoColetaRepository.countByStatus(StatusSolicitacao.REJEITADA);
+    @Override
+    @Transactional(readOnly = true)
+    public PainelBacklogEstatisticasDto obterEstatisticasBacklog(LocalDate dataInicio, LocalDate dataFim, TipoDataFiltro tipoData) {
+        validarIntervaloDatas(dataInicio, dataFim);
+        boolean filtrarPorData = dataInicio != null || dataFim != null;
+        logger.info("Calculando estatísticas do backlog da coleta verde (dataInicio={}, dataFim={}, tipoData={})",
+                dataInicio, dataFim, tipoData);
+
+        List<Object[]> resultadosStatus = filtrarPorData
+                ? solicitacaoColetaRepository.countSolicitacoesByStatusNoPeriodo(dataInicio, dataFim, tipoData)
+                : solicitacaoColetaRepository.countSolicitacoesByStatus();
+
+        Map<StatusSolicitacao, Long> porStatus = new EnumMap<>(StatusSolicitacao.class);
+        long total = 0L;
+        for (Object[] linha : resultadosStatus) {
+            StatusSolicitacao status = (StatusSolicitacao) linha[0];
+            long count = ((Number) linha[1]).longValue();
+            porStatus.put(status, count);
+            total += count;
+        }
 
         Map<TipoResiduo, Long> porTipoResiduo = new EnumMap<>(TipoResiduo.class);
         for (TipoResiduo tipo : TipoResiduo.values()) {
             porTipoResiduo.put(tipo, 0L);
         }
-        List<Object[]> resultadosResiduo = solicitacaoColetaRepository.countSolicitacoesByTipoResiduo();
+        List<Object[]> resultadosResiduo = filtrarPorData
+                ? solicitacaoColetaRepository.countSolicitacoesByTipoResiduoNoPeriodo(dataInicio, dataFim, tipoData)
+                : solicitacaoColetaRepository.countSolicitacoesByTipoResiduo();
         for (Object[] linha : resultadosResiduo) {
             TipoResiduo tipo = (TipoResiduo) linha[0];
             Long count = ((Number) linha[1]).longValue();
@@ -227,7 +246,9 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         }
 
         Map<String, Long> porBairro = new LinkedHashMap<>();
-        List<Object[]> resultadosBairro = solicitacaoColetaRepository.countSolicitacoesByBairro();
+        List<Object[]> resultadosBairro = filtrarPorData
+                ? solicitacaoColetaRepository.countSolicitacoesByBairroNoPeriodo(dataInicio, dataFim, tipoData)
+                : solicitacaoColetaRepository.countSolicitacoesByBairro();
         for (Object[] linha : resultadosBairro) {
             String bairro = (String) linha[0];
             Long count = ((Number) linha[1]).longValue();
@@ -236,16 +257,22 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
 
         return PainelBacklogEstatisticasDto.builder()
                 .totalSolicitacoes(total)
-                .totalPendentes(pendentes)
-                .totalEmAnalise(emAnalise)
-                .totalAceitas(aceitas)
-                .totalAgendadas(agendadas)
-                .totalEmAndamento(emAndamento)
-                .totalConcluidas(concluidas)
-                .totalCanceladas(canceladas)
-                .totalRejeitadas(rejeitadas)
+                .totalPendentes(porStatus.getOrDefault(StatusSolicitacao.PENDENTE, 0L))
+                .totalEmAnalise(porStatus.getOrDefault(StatusSolicitacao.EM_ANALISE, 0L))
+                .totalAceitas(porStatus.getOrDefault(StatusSolicitacao.ACEITA, 0L))
+                .totalAgendadas(porStatus.getOrDefault(StatusSolicitacao.AGENDADA, 0L))
+                .totalEmAndamento(porStatus.getOrDefault(StatusSolicitacao.EM_ANDAMENTO, 0L))
+                .totalConcluidas(porStatus.getOrDefault(StatusSolicitacao.CONCLUIDA, 0L))
+                .totalCanceladas(porStatus.getOrDefault(StatusSolicitacao.CANCELADA, 0L))
+                .totalRejeitadas(porStatus.getOrDefault(StatusSolicitacao.REJEITADA, 0L))
                 .porTipoResiduo(porTipoResiduo)
                 .porBairro(porBairro)
                 .build();
+    }
+
+    private void validarIntervaloDatas(LocalDate dataInicio, LocalDate dataFim) {
+        if (dataInicio != null && dataFim != null && dataInicio.isAfter(dataFim)) {
+            throw new BusinessException("A data inicial não pode ser posterior à data final.");
+        }
     }
 }

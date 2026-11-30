@@ -1,12 +1,14 @@
 package br.com.ifba.solicitacao.service;
 
 import br.com.ifba.solicitacao.dto.request.SolicitacaoColetaFiltroDto;
+import br.com.ifba.solicitacao.dto.request.TipoDataFiltro;
 import br.com.ifba.solicitacao.dto.response.PainelBacklogEstatisticasDto;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
 import br.com.ifba.solicitacao.entity.StatusSolicitacao;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -52,4 +54,9 @@ public interface PainelAdministrativoIService {
      * Retorna indicadores e métricas consolidadas do backlog da prefeitura.
      */
     PainelBacklogEstatisticasDto obterEstatisticasBacklog();
+
+    /**
+     * Retorna indicadores e métricas consolidadas do backlog da prefeitura filtradas por intervalo de datas.
+     */
+    PainelBacklogEstatisticasDto obterEstatisticasBacklog(LocalDate dataInicio, LocalDate dataFim, TipoDataFiltro tipoData);
 }

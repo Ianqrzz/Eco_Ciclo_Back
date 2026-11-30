@@ -28,5 +28,7 @@ public class SolicitacaoColetaFiltroDto {
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate dataFim;
 
+    private TipoDataFiltro tipoData;
+
     private String termo;
 }

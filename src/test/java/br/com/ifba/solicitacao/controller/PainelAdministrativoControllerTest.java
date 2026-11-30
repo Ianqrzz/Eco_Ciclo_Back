@@ -4,6 +4,7 @@ import br.com.ifba.endereco.entity.Endereco;
 import br.com.ifba.infraestructure.exception.ApiExceptionHandler;
 import br.com.ifba.morador.entity.Morador;
 import br.com.ifba.solicitacao.dto.request.SolicitacaoColetaFiltroDto;
+import br.com.ifba.solicitacao.dto.request.TipoDataFiltro;
 import br.com.ifba.solicitacao.dto.response.PainelBacklogEstatisticasDto;
 import br.com.ifba.solicitacao.entity.ItemColeta;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
@@ -24,12 +25,15 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -263,5 +267,50 @@ class PainelAdministrativoControllerTest {
                 .andExpect(jsonPath("$.totalConcluidas").value(6))
                 .andExpect(jsonPath("$.porTipoResiduo.MOVEIS").value(8))
                 .andExpect(jsonPath("$.porBairro.Brotas").value(5));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/painel-prefeitura/solicitacoes deve encaminhar filtro de intervalo e tipo de data")
+    void testListarBacklogComFiltroDeData() throws Exception {
+        var filtroCaptor = org.mockito.ArgumentCaptor.forClass(SolicitacaoColetaFiltroDto.class);
+        when(painelAdministrativoService.listarBacklog(any(SolicitacaoColetaFiltroDto.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(solicitacao), org.springframework.data.domain.PageRequest.of(0, 10), 1));
+
+        mockMvc.perform(get("/api/v1/painel-prefeitura/solicitacoes")
+                        .param("dataInicio", "2026-11-01")
+                        .param("dataFim", "2026-11-30")
+                        .param("tipoData", "DATA_AGENDADA")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(10));
+
+        verify(painelAdministrativoService).listarBacklog(filtroCaptor.capture(), any(Pageable.class));
+        SolicitacaoColetaFiltroDto filtro = filtroCaptor.getValue();
+        assertEquals(LocalDate.of(2026, 11, 1), filtro.getDataInicio());
+        assertEquals(LocalDate.of(2026, 11, 30), filtro.getDataFim());
+        assertEquals(TipoDataFiltro.DATA_AGENDADA, filtro.getTipoData());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/painel-prefeitura/estatisticas deve encaminhar filtro de datas quando informado")
+    void testObterEstatisticasComFiltroDeData() throws Exception {
+        LocalDate inicio = LocalDate.of(2026, 11, 1);
+        LocalDate fim = LocalDate.of(2026, 11, 30);
+        PainelBacklogEstatisticasDto stats = PainelBacklogEstatisticasDto.builder()
+                .totalSolicitacoes(3L)
+                .totalConcluidas(3L)
+                .build();
+
+        when(painelAdministrativoService.obterEstatisticasBacklog(inicio, fim, TipoDataFiltro.DATA_CONCLUSAO))
+                .thenReturn(stats);
+
+        mockMvc.perform(get("/api/v1/painel-prefeitura/estatisticas")
+                        .param("dataInicio", "2026-11-01")
+                        .param("dataFim", "2026-11-30")
+                        .param("tipoData", "DATA_CONCLUSAO")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalSolicitacoes").value(3))
+                .andExpect(jsonPath("$.totalConcluidas").value(3));
     }
 }

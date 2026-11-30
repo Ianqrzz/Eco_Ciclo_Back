@@ -7,7 +7,12 @@ import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 @Entity
-@Table(name = "itens_coleta")
+@Table(
+        name = "itens_coleta",
+        indexes = {
+                @Index(name = "idx_item_coleta_solicitacao_tipo", columnList = "solicitacao_coleta_id, tipo_residuo")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor

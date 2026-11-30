@@ -8,10 +8,12 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -113,8 +115,13 @@ public class PainelAdministrativoController implements PainelAdministrativoICont
 
     @Override
     @GetMapping(path = "/estatisticas", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<PainelBacklogEstatisticasDto> obterEstatisticas() {
-        PainelBacklogEstatisticasDto estatisticas = painelAdministrativoService.obterEstatisticasBacklog();
+    public ResponseEntity<PainelBacklogEstatisticasDto> obterEstatisticas(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataInicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dataFim,
+            @RequestParam(required = false) TipoDataFiltro tipoData) {
+        PainelBacklogEstatisticasDto estatisticas = (dataInicio == null && dataFim == null)
+                ? painelAdministrativoService.obterEstatisticasBacklog()
+                : painelAdministrativoService.obterEstatisticasBacklog(dataInicio, dataFim, tipoData);
         return ResponseEntity.ok(estatisticas);
     }
 }
