@@ -4,6 +4,7 @@ import br.com.ifba.endereco.entity.Endereco;
 import br.com.ifba.infraestructure.exception.BusinessException;
 import br.com.ifba.morador.entity.Morador;
 import br.com.ifba.morador.repository.MoradorIRepository;
+import br.com.ifba.notificacao.service.NotificacaoIService;
 import br.com.ifba.solicitacao.entity.FotoSolicitacao;
 import br.com.ifba.solicitacao.entity.ItemColeta;
 import br.com.ifba.solicitacao.entity.SolicitacaoColeta;
@@ -11,6 +12,7 @@ import br.com.ifba.solicitacao.entity.StatusSolicitacao;
 import br.com.ifba.solicitacao.entity.TipoResiduo;
 import br.com.ifba.solicitacao.repository.FotoSolicitacaoIRepository;
 import br.com.ifba.solicitacao.repository.SolicitacaoColetaIRepository;
+import br.com.ifba.usuario.repository.UsuarioIRepository;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +49,8 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
     private final SolicitacaoColetaIRepository solicitacaoColetaRepository;
     private final MoradorIRepository moradorRepository;
     private final FotoSolicitacaoIRepository fotoSolicitacaoRepository;
+    private final NotificacaoIService notificacaoService;
+    private final UsuarioIRepository usuarioRepository;
 
     @Override
     @Transactional
@@ -59,6 +63,7 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
 
         FotoSolicitacao fotoSolicitacao = new FotoSolicitacao(salva, contentType, foto);
         fotoSolicitacaoRepository.save(fotoSolicitacao);
+
         return salva;
     }
 
@@ -115,6 +120,15 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
 
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
         logger.info("Solicitação de coleta criada com sucesso. Protocolo: {}", salva.getProtocolo());
+
+        notificacaoService.notificarPrefeitura(
+                salva,
+                "Nova Solicitação (#" + salva.getProtocolo() + ")",
+                String.format("O cidadão %s abriu uma nova solicitação de coleta (%s).",
+                        salva.getMorador().getNome(), salva.getProtocolo()),
+                usuarioRepository.findUsuariosPrefeitura()
+        );
+
         return salva;
     }
 
@@ -167,7 +181,18 @@ public class SolicitacaoColetaService implements SolicitacaoColetaIService {
         solicitacao.setStatus(StatusSolicitacao.CANCELADA);
         solicitacao.setMotivoCancelamento(motivo != null && !motivo.isBlank() ? motivo : "Cancelado pelo morador.");
         logger.info("Solicitação protocolo {} cancelada pelo morador ID {}", solicitacao.getProtocolo(), moradorId);
-        return solicitacaoColetaRepository.save(solicitacao);
+
+        SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
+
+        notificacaoService.notificarPrefeitura(
+                salva,
+                "Solicitação Cancelada (#" + salva.getProtocolo() + ")",
+                String.format("O cidadão %s cancelou a solicitação %s.",
+                        salva.getMorador().getNome(), salva.getProtocolo()),
+                usuarioRepository.findUsuariosPrefeitura()
+        );
+
+        return salva;
     }
 
     /**

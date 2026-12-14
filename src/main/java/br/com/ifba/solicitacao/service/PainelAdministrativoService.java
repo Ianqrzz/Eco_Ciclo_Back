@@ -70,6 +70,8 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         }
 
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
+        notificacaoService.notificarAtualizacaoStatus(salva, salva.getObservacoesEquipe());
+
         logger.info("Solicitação protocolo {} aceita com sucesso pela equipe municipal", salva.getProtocolo());
         return salva;
     }
@@ -96,6 +98,8 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         solicitacao.setMotivoRejeicao(motivoRejeicao.trim());
 
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
+        notificacaoService.notificarAtualizacaoStatus(salva, salva.getMotivoRejeicao());
+
         logger.info("Solicitação protocolo {} rejeitada pela equipe municipal. Motivo: {}", salva.getProtocolo(), motivoRejeicao);
         return salva;
     }
@@ -118,7 +122,6 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
             ));
         }
 
-        // Validação da transição para cancelada
         if (novoStatus == StatusSolicitacao.CANCELADA) {
             if (motivoCancelamento == null || motivoCancelamento.trim().isBlank()) {
                 throw new BusinessException("Para cancelar a solicitação, é obrigatório informar o motivo do cancelamento.");
@@ -126,12 +129,10 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
             solicitacao.setMotivoCancelamento(motivoCancelamento.trim());
         }
 
-        // Validação da transição para agendada
         if (novoStatus == StatusSolicitacao.AGENDADA && solicitacao.getDataAgendada() == null) {
             throw new BusinessException("Para definir o status como AGENDADA, utilize a funcionalidade de agendamento com data futura e equipe responsável.");
         }
 
-        // Se concluída, registra data de conclusão
         if (novoStatus == StatusSolicitacao.CONCLUIDA) {
             solicitacao.setDataConclusao(LocalDateTime.now());
         }
@@ -143,9 +144,11 @@ public class PainelAdministrativoService implements PainelAdministrativoIService
         solicitacao.setStatus(novoStatus);
         SolicitacaoColeta salva = solicitacaoColetaRepository.save(solicitacao);
 
-        if (novoStatus == StatusSolicitacao.AGENDADA) {
-            notificacaoService.notificarAgendamentoColeta(salva, salva.getDataAgendada());
-        }
+        String detalheNotificacao = (novoStatus == StatusSolicitacao.CANCELADA)
+                ? salva.getMotivoCancelamento()
+                : salva.getObservacoesEquipe();
+
+        notificacaoService.notificarAtualizacaoStatus(salva, detalheNotificacao);
 
         logger.info("Status da solicitação protocolo {} atualizado com sucesso para {}", salva.getProtocolo(), novoStatus);
         return salva;
