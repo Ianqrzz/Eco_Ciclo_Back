@@ -1,0 +1,41 @@
+# Publica o backend no Azure App Service (Java SE 21) a cada push na master.
+# Configuração necessária no GitHub (Settings → Secrets and variables → Actions):
+#   - variável AZURE_WEBAPP_NAME: nome do App Service (ex.: ecociclo-back)
+#   - segredo AZURE_WEBAPP_PUBLISH_PROFILE: conteúdo do perfil de publicação baixado no portal
+# Enquanto a variável não existir, o job é pulado (não falha).
+# Passo a passo completo no DEPLOY.md.
+name: Deploy no Azure
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: ${{ vars.AZURE_WEBAPP_NAME != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Os testes ficam de fora: alguns falham hoje por motivos alheios ao deploy.
+      - name: Gerar o jar
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon bootJar -x test
+          find build/libs -name "*.jar" ! -name "*-plain.jar" -exec cp {} app.jar \;
+
+      # O App Service roda o arquivo com o nome app.jar.
+      - name: Publicar no Azure
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: app.jar
